@@ -17,6 +17,7 @@ These are checked first and are not subject to heuristic scoring.
 - `allowedTools: [...]` — pre-approved tool list, skips per-tool confirmation
 - `trustedTools: [...]` — trusted tools list
 - `permissions: {...}` — explicit permission overrides
+- Project-local `.claude/settings.local.json` can be added to the scan with `--project-roots ...`; findings from that file should be treated as `scope=project`
 
 **Codex keys** (in `~/.codex/config.json` or equivalent):
 - `approval_policy` — controls escalation policy
@@ -52,6 +53,7 @@ Prefer persistent configuration files over runtime transcripts.
 
 ### stronger evidence (prefer these)
 - `settings.json` / `config.json`
+- Project-local `.claude/settings.local.json` discovered via `--project-roots`
 - Project-level settings under `.claude/projects/` or equivalent
 - Explicit trust, approval, permission, or allow-list stores
 

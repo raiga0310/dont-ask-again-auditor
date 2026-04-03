@@ -17,6 +17,7 @@
 ### できること
 
 * `~/.claude`、`~/.codex`、`~/.config/claude`、`~/.config/codex` などの既定ルートを走査
+* `--project-roots` で指定したリポジトリ / 作業ディレクトリ配下を再帰走査し、`.claude/settings.local.json` を追加で収集
 * Claude Code / Codex の設定ファイルから、承認バイパスや事前承認に関するキーを抽出
 * 検出結果を `high / medium / low` の confidence 付きで整理
 * 永続設定とヒューリスティック検出結果を分けてレポート
@@ -60,7 +61,10 @@ CLI で直接 collector を実行する場合:
 ```bash
 python3 scripts/collect_audit_targets.py --output /tmp/dont-ask-again-audit.json --language ja
 python3 scripts/collect_audit_targets.py --output /tmp/dont-ask-again-audit-en.json --language en
+python3 scripts/collect_audit_targets.py --project-roots ~/dev ~/work --output /tmp/dont-ask-again-audit.json --language ja
 ```
+
+`--project-roots` を指定すると、見つかった `.claude/settings.local.json` は監査対象に追加され、検出結果では project scope として扱います。
 
 session log まで含めて深掘りしたい場合:
 
@@ -136,6 +140,7 @@ Use this Skill when you want to:
 ### What it does
 
 * scans default roots such as `~/.claude`, `~/.codex`, `~/.config/claude`, and `~/.config/codex`
+* recursively walks repo / worktree roots passed with `--project-roots` and adds `.claude/settings.local.json` files to the scan
 * inspects Claude Code / Codex config-like files for stored approval-bypass signals
 * classifies findings with `high / medium / low` confidence
 * separates persistent config findings from heuristic findings
@@ -179,7 +184,10 @@ To run the collector directly:
 ```bash
 python3 scripts/collect_audit_targets.py --output /tmp/dont-ask-again-audit.json --language ja
 python3 scripts/collect_audit_targets.py --output /tmp/dont-ask-again-audit-en.json --language en
+python3 scripts/collect_audit_targets.py --project-roots ~/dev ~/work --output /tmp/dont-ask-again-audit.json --language en
 ```
+
+When `--project-roots` is provided, any discovered `.claude/settings.local.json` files are merged into the scan and treated as project-scoped findings.
 
 To include session logs for deeper investigation:
 

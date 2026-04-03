@@ -1,6 +1,6 @@
 ---
 name: dont-ask-again-auditor
-description: audit stored "don't ask again" or reusable approval decisions for claude code and codex by scanning local json/jsonl files under home directories such as .claude or .codex, normalizing candidate records, and turning them into a markdown audit report in japanese or english. use when the user wants to review remembered approvals, trust decisions, confirmation bypasses, stale allow-like settings, or broad persistent approvals for ai coding agents, especially for manual periodic audits.
+description: audit stored "don't ask again" or reusable approval decisions for claude code and codex by scanning local json/jsonl files under home directories such as .claude or .codex plus optional project-local .claude/settings.local.json files, normalizing candidate records, and turning them into a markdown audit report in japanese or english. use when the user wants to review remembered approvals, trust decisions, confirmation bypasses, stale allow-like settings, or broad persistent approvals for ai coding agents, especially for manual periodic audits.
 ---
 
 # Don't Ask Again Auditor
@@ -12,6 +12,7 @@ Audit remembered approval or trust decisions for Claude Code and Codex, then pro
 1. Determine scan roots.
    - Default roots: `$HOME/.claude`, `$HOME/.codex`, `$HOME/.config/claude`, `$HOME/.config/codex`
    - If the user provides specific files or directories, use those instead.
+   - Project-local Claude settings can be added with `--project-roots ...`, which recursively collects `.claude/settings.local.json` under repo/worktree roots.
    - Prefer local filesystem scanning over guessing schemas from memory.
 
 2. Determine report language before writing the report.
@@ -34,6 +35,10 @@ Audit remembered approval or trust decisions for Claude Code and Codex, then pro
    - With custom roots:
      ```bash
      python3 scripts/collect_audit_targets.py --roots "$HOME/.claude" "$HOME/.codex" --output /tmp/dont-ask-again-audit.json --language ja
+     ```
+   - With project-local settings:
+     ```bash
+     python3 scripts/collect_audit_targets.py --project-roots ~/dev ~/work --output /tmp/dont-ask-again-audit.json --language ja
      ```
    - If the user wants a different staleness threshold, pass `--stale-days <N>`.
    - **Session logs are skipped by default** (they are runtime transcripts, not persistent approval storage).

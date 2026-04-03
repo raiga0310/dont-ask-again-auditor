@@ -23,6 +23,10 @@ DEFAULT_ROOTS = [
     "$HOME/.config/codex",
 ]
 
+PROJECT_SETTINGS_DIRNAME = ".claude"
+PROJECT_SETTINGS_FILENAME = "settings.local.json"
+SKIPPED_WALK_DIRS = {"node_modules", "dist", "build", "tmp", "cache", "logs"}
+
 # ─── Explicit bypass-key definitions ──────────────────────────────────────────
 # These are checked directly in config/settings files with confidence="high".
 
@@ -224,7 +228,7 @@ def classify_source_kind(path: Path) -> str:
             return 'session-log'
     if any(token in parts for token in {'telemetry', 'logs', 'log', 'history', 'transcripts'}):
         return 'telemetry-or-log'
-    if name in {'settings.json', 'config.json', 'permissions.json', 'approvals.json', 'trust.json'}:
+    if name in {'settings.json', 'settings.local.json', 'config.json', 'permissions.json', 'approvals.json', 'trust.json'}:
         return 'config'
     if any(token in lowered for token in ('settings', 'config', 'approval', 'permission', 'trust', 'allow')):
         return 'config-like'
@@ -287,6 +291,31 @@ def infer_tool(path: Path) -> str:
     return "unknown"
 
 
+def is_project_settings_file(path: Path) -> bool:
+    return (
+        path.name.lower() == PROJECT_SETTINGS_FILENAME
+        and path.parent.name.lower() == PROJECT_SETTINGS_DIRNAME
+    )
+
+
+def infer_source_scope(path: Path) -> str | None:
+    if is_project_settings_file(path):
+        return "project"
+    lowered_parts = {part.lower() for part in path.parts}
+    if "projects" in lowered_parts:
+        return "project"
+    if lowered_parts.intersection({".claude", ".codex", "claude", "codex"}):
+        return "global"
+    return None
+
+
+def should_walk_dir(dirname: str) -> bool:
+    lowered = dirname.lower()
+    if lowered.startswith(".git"):
+        return False
+    return lowered not in SKIPPED_WALK_DIRS
+
+
 def expand_roots(values: Iterable[str]) -> list[Path]:
     roots: list[Path] = []
     seen: set[str] = set()
@@ -317,7 +346,7 @@ def discover_files(roots: list[Path], max_depth: int, include_session_logs: bool
                     dirnames[:] = []
                 dirnames[:] = [
                     d for d in dirnames
-                    if not d.startswith(".git") and d not in {"node_modules", "dist", "build", "tmp", "cache", "logs"}
+                    if should_walk_dir(d)
                 ]
                 for filename in filenames:
                     path = current_path / filename
@@ -352,6 +381,81 @@ def discover_files(roots: list[Path], max_depth: int, include_session_logs: bool
             if len(discovered) >= MAX_FILES:
                 return sorted(discovered)
     return sorted(discovered)
+
+
+def discover_project_settings_files(project_roots: list[Path], max_depth: int) -> list[Path]:
+    discovered: list[Path] = []
+    seen: set[str] = set()
+
+    for root in project_roots:
+        if not root.exists():
+            continue
+        if root.is_file():
+            candidate = root.resolve()
+            if not is_project_settings_file(candidate):
+                continue
+            try:
+                size = candidate.stat().st_size
+            except OSError:
+                continue
+            if size > MAX_FILE_SIZE:
+                continue
+            key = str(candidate)
+            if key not in seen:
+                seen.add(key)
+                discovered.append(candidate)
+            if len(discovered) >= MAX_FILES:
+                return sorted(discovered)
+            continue
+
+        root_depth = len(root.parts)
+        for current_root, dirnames, filenames in os.walk(root):
+            current_path = Path(current_root)
+            depth = len(current_path.parts) - root_depth
+            if depth >= max_depth:
+                dirnames[:] = []
+            dirnames[:] = [d for d in dirnames if should_walk_dir(d)]
+
+            if current_path.name.lower() != PROJECT_SETTINGS_DIRNAME:
+                continue
+
+            for filename in filenames:
+                if filename.lower() != PROJECT_SETTINGS_FILENAME:
+                    continue
+                candidate = (current_path / filename).resolve()
+                try:
+                    size = candidate.stat().st_size
+                except OSError:
+                    continue
+                if size > MAX_FILE_SIZE:
+                    continue
+                key = str(candidate)
+                if key in seen:
+                    continue
+                seen.add(key)
+                discovered.append(candidate)
+                if len(discovered) >= MAX_FILES:
+                    return sorted(discovered)
+
+    return sorted(discovered)
+
+
+def merge_discovered_files(*groups: list[Path]) -> list[Path]:
+    merged: list[Path] = []
+    seen: set[str] = set()
+
+    for group in groups:
+        for path in group:
+            resolved = path.resolve()
+            key = str(resolved)
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(resolved)
+            if len(merged) >= MAX_FILES:
+                return sorted(merged)
+
+    return sorted(merged)
 
 
 def load_json_file(path: Path) -> tuple[list[Any], str, str | None]:
@@ -635,7 +739,7 @@ def probe_explicit_bypass_keys(
         else:
             decision = "configured"
 
-        scope = "project" if "projects/" in str(file_path) else "global"
+        scope = infer_source_scope(file_path) or "global"
 
         record = CandidateRecord(
             tool=tool,
@@ -675,6 +779,11 @@ def build_record(
 ) -> CandidateRecord:
     target = extract_value(mapping, TARGET_FIELDS)
     scope = extract_scope(mapping)
+    source_path = Path(source_file)
+    if is_project_settings_file(source_path):
+        scope = "project"
+    elif not scope:
+        scope = infer_source_scope(source_path) or ""
     decision = extract_decision(mapping)
     reason = extract_value(mapping, REASON_FIELDS)
     updated_at, updated_dt = extract_time(mapping, [f for f in TIME_FIELDS if "updated" in f or "created" in f or f == "timestamp"])
@@ -873,6 +982,10 @@ def main() -> int:
         help="Directories or files to scan. Defaults to common Claude/Codex locations under $HOME.",
     )
     parser.add_argument(
+        "--project-roots", nargs="+",
+        help="Directories to recurse for project-local .claude/settings.local.json files and merge into scan targets.",
+    )
+    parser.add_argument(
         "--stale-days", type=int, default=90,
         help="Mark a record stale when last-used or last-updated is older than this many days.",
     )
@@ -895,7 +1008,10 @@ def main() -> int:
     args = parser.parse_args()
 
     roots = expand_roots(args.roots if args.roots else DEFAULT_ROOTS)
-    files = discover_files(roots, max_depth=args.max_depth, include_session_logs=args.include_session_logs)
+    project_roots = expand_roots(args.project_roots) if args.project_roots else []
+    project_files = discover_project_settings_files(project_roots, max_depth=args.max_depth)
+    root_files = discover_files(roots, max_depth=args.max_depth, include_session_logs=args.include_session_logs)
+    files = merge_discovered_files(project_files, root_files)
     now = datetime.now(timezone.utc)
 
     warnings: list[str] = []
@@ -933,6 +1049,8 @@ def main() -> int:
             ),
         ],
     }
+    if project_roots:
+        payload["project_roots_scanned"] = [str(root) for root in project_roots]
 
     text = json.dumps(payload, ensure_ascii=False, indent=2)
     if args.output:
